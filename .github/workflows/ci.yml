@@ -1,33 +1,51 @@
-name: GH-Actions
+# TEMP (ENG-2949): runs Go tests the ways the golang test-results collector supports.
+name: go-test-results
 on:
-  push:
-    branches:
-      - "**"
   pull_request:
-    branches:
-      - "**"
+permissions:
+  contents: read
+  id-token: write
+defaults:
+  run:
+    shell: bash
 jobs:
-  build:
+  tests:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - job: unit
+            run: go test -json ./cart/... ./price/... ./stock/... > unit.json
+          - job: integration
+            run: |
+              set -o pipefail
+              go test -json -tags=integration ./stock/... | tee integration.json
+          - job: gotestsum-rerun
+            run: |
+              GOBIN="$RUNNER_TEMP" go install gotest.tools/gotestsum@v1.13.0
+              "$RUNNER_TEMP/gotestsum" --rerun-fails --packages=./flaky/... --jsonfile sum.json
+    name: ${{ matrix.job }}
     runs-on: ubuntu-latest
     steps:
-      - name: Run Lunar CI Agent
-        uses: earthly/lunar-ci-action@main
+      - name: Get this job's identity token
+        id: oidc
+        run: |
+          token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=hub.cronos.dedicated.earthly.dev" | jq -r .value)
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+      - uses: earthly/lunar-ci-tracer@v7.0.0
         env:
-          LUNAR_HUB_TOKEN: ${{ secrets.LUNAR_HUB_TOKEN }}
-          LUNAR_HUB_HOST: cronos.demo.earthly.dev
-          LUNAR_HUB_GRPC_PORT: "443"
-          LUNAR_HUB_HTTP_PORT: "443"
+          LUNAR_HUB_TOKEN: ${{ steps.oidc.outputs.token }}
+          LUNAR_HUB_HOST: hub.cronos.dedicated.earthly.dev
+          LUNAR_STRICT_MODE: "true"
           LUNAR_LOG_LEVEL: debug
-
       - uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: actions/setup-go@v5
         with:
-          go-version: "1.21"
-
-      - name: Go build
-        run: go build ./...
-
-      - name: Go test
-        run: go test -v ./...
+          go-version: "1.27"
+          cache: false
+      - name: Run the tests
+        working-directory: shop
+        run: ${{ matrix.run }}
