@@ -4,7 +4,6 @@ on:
   pull_request:
 permissions:
   contents: read
-  id-token: write
 defaults:
   run:
     shell: bash
@@ -28,19 +27,11 @@ jobs:
     name: ${{ matrix.job }}
     runs-on: ubuntu-latest
     steps:
-      - name: Get this job's identity token
-        id: oidc
-        run: |
-          token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=hub.cronos.dedicated.earthly.dev" | jq -r .value)
-          echo "::add-mask::$token"
-          echo "token=$token" >> "$GITHUB_OUTPUT"
       - uses: earthly/lunar-ci-tracer@v7.0.0
         env:
-          LUNAR_HUB_TOKEN: ${{ steps.oidc.outputs.token }}
+          LUNAR_HUB_TOKEN: ${{ secrets.LUNAR_HUB_TOKEN }}
           LUNAR_HUB_HOST: hub.cronos.dedicated.earthly.dev
           LUNAR_STRICT_MODE: "true"
-          LUNAR_LOG_LEVEL: debug
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
