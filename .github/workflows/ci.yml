@@ -5,31 +5,27 @@ on:
 permissions:
   contents: read
   id-token: write
+  pull-requests: write
 defaults:
   run:
     shell: bash
+    working-directory: shop
 jobs:
   tests:
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        include:
-          - job: unit
-            run: go test -json ./cart/... ./price/... ./stock/... > unit.json
-          - job: integration
-            run: |
-              set -o pipefail
-              go test -json -tags=integration ./stock/... | tee integration.json
-          - job: gotestsum-rerun
-            run: |
-              GOBIN="$RUNNER_TEMP" go install gotest.tools/gotestsum@v1.13.0
-              "$RUNNER_TEMP/gotestsum" --rerun-fails --packages=./flaky/... --jsonfile sum.json
-    name: ${{ matrix.job }}
     runs-on: ubuntu-latest
     steps:
+      # The hub takes this PR for one from a fork until the PR itself is edited.
+      - name: Edit the PR title
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/${{ github.event.number }}" \
+            -f title="[ENG-2949] TEMP: Go test results, run $GITHUB_RUN_NUMBER" --jq .title
+          sleep 30
       - name: Get this job's identity token
         id: oidc
+        working-directory: .
         run: |
           token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=hub.cronos.dedicated.earthly.dev" | jq -r .value)
@@ -44,6 +40,31 @@ jobs:
         with:
           go-version: "1.27"
           cache: false
-      - name: Run the tests
-        working-directory: shop
-        run: ${{ matrix.run }}
+
+      - name: Unit tests
+        run: go test -json ./cart/... ./price/... > unit.json
+
+      - name: Integration tests
+        run: |
+          set -o pipefail
+          go test -json -tags=integration ./stock/... | tee integration.json
+
+      - name: One failing test and one package that doesn't compile
+        continue-on-error: true
+        run: go test -json ./billing/... ./refunds/... > failing.json
+
+      - name: Killed halfway through
+        continue-on-error: true
+        run: |
+          go test -c -o /dev/null ./slow
+          timeout --signal=KILL 5 go test -json -v ./slow/... > killed.json
+
+      - name: A flaky test that passes when gotestsum reruns it
+        run: |
+          GOBIN="$RUNNER_TEMP" go install gotest.tools/gotestsum@v1.13.0
+          "$RUNNER_TEMP/gotestsum" --rerun-fails --packages=./flaky/... --jsonfile rerun.json
+
+      - name: Plain go test, and JSON that isn't saved
+        run: |
+          go test ./cart/...
+          go test -json ./cart/...
